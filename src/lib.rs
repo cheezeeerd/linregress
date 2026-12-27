@@ -1103,10 +1103,10 @@ fn fit_ols_pinv(
         )
     );
     let rcond = f64::EPSILON * outputs.nrows().max(outputs.ncols()) as f64;
-    let decompose = |epsilon| {
+    let decompose = |convergence_epsilon| {
         outputs
             .to_owned()
-            .try_svd_unordered(true, true, epsilon, 0)
+            .try_svd_unordered(true, true, convergence_epsilon, 0)
             .ok_or_else(|| {
                 Error::ModelFittingError(
                     "Computing the singular-value decomposition of the output matrix failed".into(),
@@ -1114,21 +1114,28 @@ fn fit_ols_pinv(
             })
     };
     // Start with nalgebra's default convergence tolerance.
+    // This is works fine for ordinary full-rank designs.
     let mut svd = decompose(5.0 * f64::EPSILON)?;
     let mut tolerance = rcond * svd.singular_values.max();
-    // With dependent columns the rank can be right even when the singular
-    // vectors are inaccurate. Only retry if the factors fail to reproduce X.
+    // Workaround for https://github.com/dimforge/nalgebra/issues/1650
+    //
+    // For for certain matrices this produces very wrong results,
+    // which can be worked around by using a much larger largest solver tolerance,
+    // which moves the iteration away from the near-zero regime that enters the faulty 2x2 kernel.
+    // TODO: remove this retry once nalgebra includes the fixes mentioned in the issue
+    // (#1651 or #1638)
     if svd.singular_values.min() <= tolerance {
         let reconstructed = svd.clone().recompose().map_err(|_| {
             Error::ModelFittingError("Reconstructing the output matrix failed".into())
         })?;
         if (reconstructed - &outputs).norm() > tolerance {
-            // nalgebra divides X by its largest absolute entry before
-            // iterating, so express the cutoff on that scale.
+            // Retry with the largest solver tolerance still consistent with the rank cutoff
             svd = decompose(tolerance / outputs.amax())?;
             tolerance = rcond * svd.singular_values.max();
         }
     }
+    // Use the same cutoff `tolerance` for both operations to keep reported rank
+    // consistent with the directions actually retained in the pseudo-inverse.
     let rank = svd.rank(tolerance);
     let pinv = svd.pseudo_inverse(tolerance).map_err(|_| {
         Error::ModelFittingError("Taking the pinv of the output matrix failed".into())

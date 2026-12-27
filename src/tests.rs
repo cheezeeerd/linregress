@@ -215,6 +215,67 @@ fn test_complementary_indicators_with_an_intercept() {
 }
 
 #[test]
+fn test_nalgebra_2x2_svd_bug_canary() {
+    // Detects upstream bug, if this starts to fail we can remove the retry workaround in `fit_ols_pinv`
+
+    // Reproducer from https://github.com/dimforge/nalgebra/issues/1650  every row is [1, 2]
+    let design = DMatrix::from_fn(19, 2, |_, j| (j + 1) as f64);
+    let sigma_max_exact = (19.0 * 5.0f64).sqrt();
+    let rcond = f64::EPSILON * 19.0;
+    let tolerance = rcond * sigma_max_exact;
+    // SVD with default EPSILON
+    let tight = design
+        .clone()
+        .try_svd_unordered(true, true, 5.0 * f64::EPSILON, 0)
+        .unwrap();
+    let tight_err = (tight.clone().recompose().unwrap() - &design).norm();
+    let tight_smax = tight.singular_values.max();
+    // SVD with loosened epsilon from retry version
+    let epsilon = tolerance / design.amax();
+    let loose = design
+        .clone()
+        .try_svd_unordered(true, true, epsilon, 0)
+        .unwrap();
+    let loose_err = (loose.clone().recompose().unwrap() - &design).norm();
+    let loose_smax = loose.singular_values.max();
+    assert!(loose_err <= tolerance);
+    assert_almost_eq!(loose_smax, sigma_max_exact, 1.0E-10);
+    assert!(
+        tight_err > 1.0 && tight_smax > 1.05 * sigma_max_exact,
+        "nalgebra#1650 no longer reproduces -> get rid of the rety workaround",
+    );
+}
+
+#[test]
+fn test_retry_in_fit_ols_pinv_still_required() {
+    // Detects if the retry workaround in `fit_ols_pinv` is still needed more directly,
+    // if this starts to fail, remove the retry workaround
+    let n = 19;
+    let design = DMatrix::from_fn(19, 2, |_, j| (j + 1) as f64);
+    let y: Vec<f64> = (1..=n).map(|v| v as f64).collect();
+    let regression = fit_ols_pinv(y.clone(), design.clone()).unwrap();
+    let params: Vec<f64> = regression.params.iter().copied().collect();
+    assert_slices_almost_eq!(params.as_slice(), &[2., 4.]);
+    assert_eq!(regression.rank, 1);
+    // Now check against what we would have gotten without the retry workaround
+    let tight = design
+        .clone()
+        .try_svd_unordered(true, true, 5.0 * f64::EPSILON, 0)
+        .unwrap();
+    let tol = f64::EPSILON * n as f64 * tight.singular_values.max();
+    let pinv = tight.pseudo_inverse(tol).unwrap();
+    let naive = &pinv * DMatrix::from_column_slice(n, 1, y.as_slice());
+    let naive: Vec<f64> = naive.iter().copied().collect();
+    assert!(
+        naive
+            .iter()
+            .zip([2.0, 4.0])
+            .any(|(a, b)| (a - b).abs() > 1.0E-2),
+        "tight version gave the same result as the retry -> get rid of the rety workaround",
+    );
+}
+
+#[test]
 fn test_low_level_model_fitting() {
     let inputs = [1., 3., 4., 5., 2., 3., 4.];
     let outputs1 = [1., 2., 3., 4., 5., 6., 7.];
@@ -372,10 +433,7 @@ fn test_drop_invalid_values() {
         "invalid".into(),
         vec![f64::NAN, 42., f64::NEG_INFINITY, 23.11],
     );
-    data.insert(
-        "invalid2".into(),
-        vec![1.337, PI, f64::INFINITY, 11.111111],
-    );
+    data.insert("invalid2".into(), vec![1.337, PI, f64::INFINITY, 11.111111]);
     let mut ref_data: HashMap<Cow<'_, str>, Vec<f64>> = HashMap::new();
     ref_data.insert("Y".into(), vec![-2., -4.]);
     ref_data.insert("foo".into(), vec![2., 4.]);
