@@ -41,4 +41,19 @@ fn main() {
             .fit_without_statistics()
             .unwrap();
     });
+
+    let mut columns: Vec<_> = (0..8)
+        .map(|i| {
+            let values: Vec<_> = (0..10_000).map(|row| f64::from(row + i * 10_000)).collect();
+            (format!("X{i}"), values)
+        })
+        .collect();
+    for (i, row) in (0..10_000).step_by(10).enumerate() {
+        columns[i % 8].1[row] = f64::NAN;
+    }
+    let builder =
+        RegressionDataBuilder::new().invalid_value_handling(InvalidValueHandling::DropInvalid);
+    tiny_bench::bench_labeled("drop 10% invalid rows", || {
+        black_box(builder.build_from(columns.clone()).unwrap());
+    });
 }

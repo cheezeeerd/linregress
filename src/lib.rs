@@ -63,7 +63,7 @@
 */
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::iter;
 use std::ops::Neg;
 
@@ -455,24 +455,21 @@ impl<'a> RegressionData<'a> {
     }
 
     fn drop_invalid_values(
-        data: HashMap<Cow<'a, str>, Vec<f64>>,
+        mut data: HashMap<Cow<'a, str>, Vec<f64>>,
     ) -> HashMap<Cow<'a, str>, Vec<f64>> {
-        let mut invalid_rows: BTreeSet<usize> = BTreeSet::new();
+        // All columns have the same length. Use the same mask for each one
+        // so a non-finite value anywhere drops the entire row.
+        let mut keep = vec![true; data.values().next().map_or(0, Vec::len)];
         for column in data.values() {
-            for (index, value) in column.iter().enumerate() {
-                if !value.is_finite() {
-                    invalid_rows.insert(index);
-                }
+            for (valid, value) in keep.iter_mut().zip(column) {
+                *valid &= value.is_finite();
             }
         }
-        let mut cleaned_data = HashMap::new();
-        for (key, mut column) in data {
-            for index in invalid_rows.iter().rev() {
-                column.remove(*index);
-            }
-            cleaned_data.insert(key, column);
+        for column in data.values_mut() {
+            let mut rows = keep.iter();
+            column.retain(|_| *rows.next().unwrap());
         }
-        cleaned_data
+        data
     }
 }
 

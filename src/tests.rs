@@ -448,6 +448,20 @@ fn test_drop_invalid_values() {
 }
 
 #[test]
+fn test_drop_consecutive_invalid_rows_in_different_columns() {
+    let data = [
+        ("Y", vec![1., f64::NAN, 3., 4., 5.]),
+        ("X", vec![10., 20., f64::INFINITY, 40., f64::NEG_INFINITY]),
+    ];
+    let cleaned = RegressionDataBuilder::new()
+        .invalid_value_handling(InvalidValueHandling::DropInvalid)
+        .build_from(data)
+        .unwrap();
+    assert_eq!(cleaned.data["Y"], [1., 4.]);
+    assert_eq!(cleaned.data["X"], [10., 40.]);
+}
+
+#[test]
 fn test_all_invalid_input() {
     let data = vec![
         ("Y", vec![1., 2., 3.]),
